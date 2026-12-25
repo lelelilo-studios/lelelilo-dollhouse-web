@@ -33,6 +33,8 @@
   .screen.gone { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity .5s ease, visibility 0s .5s; }
   .screen.hidden { display: none; }
   .sign { width: min(300px, 72vw, 58vh); height: auto; }
+  #loading .sign { animation: hang 2.6s ease-in-out infinite alternate; transform-origin: 50% 0; }
+  @keyframes hang { from { transform: rotate(-1.6deg); } to { transform: rotate(1.6deg); } }
   .screen:not(#loading) .sign { width: min(170px, 40vw, 30vh); }
   h1 { margin: 0; font-size: clamp(22px, 5.6vw, 30px); line-height: 1.2; }
   p { margin: 0; max-width: 30em; line-height: 1.5; color: var(--soft); user-select: text; -webkit-user-select: text; }
@@ -54,7 +56,7 @@
   .studio span { color: var(--coral); }
   .studio:hover { text-decoration: underline; }
   @media (max-height: 480px) { .screen { gap: 12px; padding-bottom: 60px; } .sign { width: min(250px, 58vh); } }
-  @media (prefers-reduced-motion: reduce) { .screen, .screen.gone, .bar i { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .screen, .screen.gone, .bar i { transition: none; } #loading .sign { animation: none; } }
 </style>
 </head>
 <body>
@@ -86,10 +88,10 @@
   <div class="err" id="errtext"></div>
   <a class="studio" href="https://lelelilo.com/?ref=lelelilo-dollhouse" target="_blank" rel="noopener">lelelilo<span>.com</span></a>
 </div>
-<script type="module" src="mobile.js?v=f9cf0eb"></script>
-<script type="module" src="sound.js?v=f9cf0eb"></script>
+<script type="module" src="mobile.js?v=58b778a"></script>
+<script type="module" src="sound.js?v=58b778a"></script>
 <script type="module">
-  const BUILD = 'f9cf0eb';
+  const BUILD = '58b778a';
   window.__lelelilo_build = BUILD;
   const $ = id => document.getElementById(id);
   const show = id => { for (const s of ['loading', 'unsupported', 'failed']) $(s).classList.toggle('hidden', s !== id); };
@@ -105,21 +107,50 @@
     try { const a = await navigator.gpu.requestAdapter(); return a ? null : 'WebGPU is present but found no usable graphics adapter.'; }
     catch (e) { return 'WebGPU could not start: ' + e.message; }
   }
-  const sizes = {};
-  async function download(url, about) {
+  const arrived = window.__lelelilo_arrived = [];
+  let come = 0;
+  const count = n => { come += n; setProgress(come / 3970999 * 0.94); };
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  async function lay(url, tries) {
+    for (let had = 0, pause = 500; ; tries--) {
+      try {
+        const res = await fetch(url, had ? { headers: { Range: `bytes=${had}-` } } : {});
+        if (!res.ok) throw new Error(`Could not download the game (${res.status})`);
+        const reader = res.body.getReader();
+        for (let at = res.status === 206 ? had : 0; ;) {
+          const { done, value } = await reader.read();
+          if (done) return;
+          const fresh = at + value.length > had ? value.subarray(Math.max(0, had - at)) : null;
+          at += value.length;
+          if (fresh) { had = at; arrived.push(fresh); if (tries < 99) count(fresh.length); }
+        }
+      } catch (e) {
+        if (tries <= 0) throw e;
+        await wait(pause);
+        pause = Math.min(pause * 2, 8000);
+      }
+    }
+  }
+  async function code(url) {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`Could not download the game (${res.status})`);
-    const reader = res.body.getReader(), parts = [];
-    sizes[url] = [0, about];
-    for (;;) {
-      const { done, value } = await reader.read(); if (done) break;
-      parts.push(value); sizes[url][0] += value.length;
-      const all = Object.values(sizes);
-      setProgress(all.reduce((n, s) => n + Math.min(s[0], s[1]), 0) / 10095256 * 0.9);
-    }
-    return new Blob(parts);
+    const counted = new TransformStream({ transform(part, out) { count(part.length); out.enqueue(part); } });
+    return new Response(res.body.pipeThrough(counted), { headers: { 'Content-Type': 'application/wasm' } });
   }
+  const line = new MessageChannel(), waiting = [];
+  line.port1.onmessage = () => waiting.shift()?.();
+  window.__lelelilo_breath = ms => new Promise(r => { if (ms) setTimeout(r, ms); else { waiting.push(r); line.port2.postMessage(0); } });
   (async () => {
+    let over = false;
+    addEventListener('lelelilo-error', e => { over = true; fail(e.detail); });
+    addEventListener('lelelilo-ready', () => {
+      setProgress(1); $('status').textContent = '';
+      setTimeout(() => $('loading').classList.add('gone'), 200);
+      $('lelelilo').focus();
+    }, { once: true });
+    const all = navigator.gpu && Promise.all([import(`./pkg/dollhouse.js?v=${BUILD}`), code(`./pkg/dollhouse_bg.wasm?v=${BUILD}`)]);
+    const first = navigator.gpu && lay(`./first.lpak?v=${BUILD}`, 3);
+    all?.catch?.(() => {}); first?.catch?.(() => {});
     const why = await hasWebGPU();
     if (why) {
       $('why').textContent = why;
@@ -127,18 +158,13 @@
       show('unsupported'); return;
     }
     try {
-      addEventListener('lelelilo-error', e => fail(e.detail));
-      addEventListener('lelelilo-ready', () => {
-        setProgress(1); $('status').textContent = '';
-        setTimeout(() => $('loading').classList.add('gone'), 200);
-        $('lelelilo').focus();
-      }, { once: true });
-      const [{ default: init }, code, pack] = await Promise.all([import(`./pkg/dollhouse.js?v=${BUILD}`),
-        download(`./pkg/dollhouse_bg.wasm?v=${BUILD}`, 1215589), download(`./dollhouse.lpak?v=${BUILD}`, 8879667)]);
-      const wasm = new Response(code, { headers: { 'Content-Type': 'application/wasm' } });
-      window.__lelelilo_pack = new Uint8Array(await pack.arrayBuffer());
-      $('status').textContent = 'Lifting the lid…';
-      await init({ module_or_path: wasm });
+      const [{ default: init }, wasm] = await all;
+      await Promise.all([init({ module_or_path: wasm }), first.then(() => {
+        dispatchEvent(new Event('lelelilo-down'));
+        if (!over) $('status').textContent = 'Lifting the lid…';
+      })]);
+      await lay(`./rooms.lpak?v=${BUILD}`, 1e6);
+      arrived.push(null);
     } catch (e) { fail(e); }
   })();
 </script>

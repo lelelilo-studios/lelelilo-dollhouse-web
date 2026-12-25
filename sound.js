@@ -15,9 +15,9 @@ const prepare = () => prepared ||= (async () => {
   });
   return { code, memory };
 })();
-addEventListener('load', () => setTimeout(() => prepare().catch(() => { prepared = null; }), 300));
+addEventListener('lelelilo-down', () => prepare().catch(() => { prepared = null; }));
 const lasting = new Map();
-const lasts = what => what === 2 || what === 3 || what === 4 || what === 5 || what === 8 || what === 9;
+const lasts = what => what === 2 || what === 3 || what === 4 || what === 5 || what === 8;
 const waiting = [], seen = new Set();
 const give = (index, pcm) => { if (node) node.port.postMessage({ voice: index, pcm }, [pcm.buffer]); else waiting.push([index, pcm]); };
 async function start() {
@@ -52,11 +52,14 @@ document.addEventListener('visibilitychange', () => {
 });
 window.__lelelilo_sound = asks => {
   for (let i = 0; i + 4 < asks.length; i += 5) {
-    if (lasts(asks[i])) lasting.set(asks[i] === 9 ? 100 + asks[i + 1] : asks[i], [...asks.subarray(i, i + 5)]);
+    if (lasts(asks[i])) lasting.set(asks[i], [...asks.subarray(i, i + 5)]);
   }
   if (node) node.port.postMessage(asks, [asks.buffer]);
 };
-window.__lelelilo_buzz = ms => { try { navigator.vibrate?.(ms); } catch {  } };
+window.__lelelilo_buzz = ms => {
+  if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
+  try { navigator.vibrate?.(ms); } catch {  }
+};
 window.__lelelilo_voice = async (index, bytes) => {
   try {
     const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext;
